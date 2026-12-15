@@ -1,0 +1,9 @@
+@media print {
+    @page { size: landscape; margin: 12mm; }
+    body { background: #fff !important; color: #000 !important; }
+    .no-print { display: none !important; }
+    [data-slot='sidebar-wrapper'], [data-slot='sidebar'], header, nav { display: none !important; }
+    main, div { overflow: visible !important; }
+    table { width: 100% !important; border-collapse: collapse !important; }
+    th, td { border: 1px solid #ccc !important; padding: 6px !important; }
+}
