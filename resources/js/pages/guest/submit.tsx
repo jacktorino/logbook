@@ -1,9 +1,13 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import gsap from 'gsap';
 import { Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { prefersReducedMotion } from '@/motion/reduced-motion';
+import { shakeElement } from '@/motion/shake';
 
 type SubjectEntry = {
     doc_type: 'Completion' | 'Correction';
@@ -38,15 +42,24 @@ function emptySubject(): SubjectEntry {
     };
 }
 
-const inputClass = 'h-11 rounded-lg border-gray-200 shadow-sm placeholder:text-gray-400';
+const inputClass = 'h-11 rounded-xl border-hairline bg-card-light shadow-sm placeholder:text-gray-400 focus-visible:ring-ink';
 
 export default function GuestSubmit() {
+    const page = usePage<{ flash?: { references?: string[] } }>();
+    const references = page.props.flash?.references;
+    const [dismissedSuccess, setDismissedSuccess] = useState(false);
+    const formRef = useRef<HTMLFormElement>(null);
+    const plusRef = useRef<HTMLSpanElement>(null);
+
     const form = useForm({
         student_id: '',
         last_name: '',
         first_name: '',
         sender_name: '',
         location: '',
+        program: '',
+        department: '',
+        submitted_by_contact: '',
         subjects: [emptySubject()] as SubjectEntry[],
     });
 
@@ -61,6 +74,13 @@ export default function GuestSubmit() {
     }
 
     function addSubject() {
+        if (plusRef.current && !prefersReducedMotion()) {
+            gsap.fromTo(
+                plusRef.current,
+                { scale: 1.35, rotation: 90 },
+                { scale: 1, rotation: 0, duration: 0.35, ease: 'power3.out' },
+            );
+        }
         form.setData('subjects', [...subjects, emptySubject()]);
     }
 
@@ -73,29 +93,58 @@ export default function GuestSubmit() {
 
     function submit(e: React.FormEvent) {
         e.preventDefault();
+        setDismissedSuccess(false);
         form.post('/submit', {
             onSuccess: () => form.reset(),
+            onError: () => shakeElement(formRef.current),
         });
     }
 
     return (
         <>
             <Head title="Submit a Document" />
-            <div className="min-h-screen bg-gray-100">
-                <header className="relative bg-[#0b7a3e] px-4 pb-14 pt-5 text-center">
+            <div className="min-h-screen bg-canvas">
+                <header className="relative bg-ink px-4 pb-14 pt-5 text-center">
                     <Link
                         href="/login"
                         className="absolute right-4 top-4 text-xs font-medium text-white/85 underline-offset-4 hover:underline"
                     >
                         Staff login
                     </Link>
-                    <div className="text-lg font-black tracking-wide text-white">E-LOGBOOK</div>
+                    <div className="text-lg font-semibold tracking-tight text-canvas">E-LOGBOOK</div>
                 </header>
 
-                <main className="relative z-10 mx-auto -mt-10 w-full max-w-[500px] px-4 pb-10">
+                <main className="relative z-10 mx-auto -mt-10 w-full max-w-[520px] px-4 pb-10">
+                    {references && references.length > 0 && !dismissedSuccess && (
+                        <section className="mb-4 rounded-[24px] border border-hairline bg-card-light p-6 text-center shadow-sm" aria-live="polite">
+                            <SuccessCheck />
+                            <h2 className="mt-3 text-lg font-semibold text-foreground">Submitted</h2>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                                Your document details were recorded. Please bring the physical document — staff will verify the details against it, then accept and encode it. Keep these reference numbers:
+                            </p>
+                            <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                                {references.map((reference) => (
+                                    <span key={reference} className="rounded-full bg-ink px-3 py-1 font-mono text-xs font-medium text-canvas">
+                                        {reference}
+                                    </span>
+                                ))}
+                            </div>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="mt-4 rounded-full border-hairline"
+                                onClick={() => setDismissedSuccess(true)}
+                            >
+                                Submit another record
+                            </Button>
+                        </section>
+                    )}
+
                     <form
+                        ref={formRef}
                         onSubmit={submit}
-                        className="space-y-5 rounded-2xl bg-white p-6 shadow-xl"
+                        className="space-y-5 rounded-[24px] border border-hairline bg-card-light p-6 shadow-sm"
                     >
                         <Field label="Student ID" error={errors.student_id}>
                             <Input
@@ -157,10 +206,37 @@ export default function GuestSubmit() {
                             </Field>
                         </div>
 
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            <Field label="Program" error={errors.program}>
+                                <Input
+                                    value={form.data.program}
+                                    onChange={(e) => form.setData('program', e.target.value)}
+                                    placeholder="BS Computer Science"
+                                    className={inputClass}
+                                />
+                            </Field>
+                            <Field label="Department" error={errors.department}>
+                                <Input
+                                    value={form.data.department}
+                                    onChange={(e) => form.setData('department', e.target.value)}
+                                    placeholder="College of Computer Studies"
+                                    className={inputClass}
+                                />
+                            </Field>
+                            <Field label="Contact" error={errors.submitted_by_contact}>
+                                <Input
+                                    value={form.data.submitted_by_contact}
+                                    onChange={(e) => form.setData('submitted_by_contact', e.target.value)}
+                                    placeholder="Email or mobile number"
+                                    className={inputClass}
+                                />
+                            </Field>
+                        </div>
+
                         <div className="space-y-3">
                             <div className="flex items-center justify-between">
-                                <span className="text-sm font-semibold text-gray-900">Subjects</span>
-                                <span className="min-w-6 rounded-full bg-green-100 px-1.5 py-0.5 text-center text-xs font-semibold text-green-800">
+                                <span className="text-sm font-semibold text-foreground">Subjects</span>
+                                <span className="min-w-6 rounded-full bg-mint px-1.5 py-0.5 text-center text-xs font-semibold text-mint-text">
                                     {subjects.length}
                                 </span>
                             </div>
@@ -168,7 +244,7 @@ export default function GuestSubmit() {
                             {subjects.map((subject, index) => (
                                 <div
                                     key={index}
-                                    className="space-y-4 rounded-xl border border-gray-200 bg-gray-50/70 p-4"
+                                    className="space-y-4 rounded-[20px] border border-hairline bg-muted/40 p-4"
                                 >
                                     <div className="flex items-center justify-between">
                                         <span className="text-xs font-medium uppercase tracking-wide text-gray-500">
@@ -186,7 +262,7 @@ export default function GuestSubmit() {
                                         )}
                                     </div>
 
-                                    <div className="grid grid-cols-2 rounded-lg bg-gray-200/70 p-1">
+                                    <div className="grid grid-cols-2 rounded-full bg-ink/[0.06] p-1 dark:bg-white/10">
                                         {(['Completion', 'Correction'] as const).map((type) => (
                                             <button
                                                 key={type}
@@ -228,7 +304,7 @@ export default function GuestSubmit() {
                                                 setSubject(index, { school_year: e.target.value })
                                             }
                                             required
-                                            className="h-11 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm shadow-sm"
+                                            className="h-11 w-full rounded-xl border border-hairline bg-card-light px-3 text-sm shadow-sm focus-visible:ring-ink"
                                         >
                                             <option value="">-- Select a term --</option>
                                             {TERMS.map((term) => (
@@ -296,9 +372,11 @@ export default function GuestSubmit() {
                             <button
                                 type="button"
                                 onClick={addSubject}
-                                className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-gray-300 bg-white py-3 text-sm font-medium text-gray-600 transition hover:border-gray-400 hover:text-gray-800"
+                                className="flex w-full items-center justify-center gap-2 rounded-full border border-dashed border-hairline bg-card-light py-3 text-sm font-medium text-muted-foreground transition hover:border-ink/40 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ink"
                             >
-                                <Plus className="size-4" />
+                                <span ref={plusRef} className="inline-flex will-change-transform">
+                                    <Plus className="size-4" strokeWidth={1.5} />
+                                </span>
                                 Add Another Subject
                             </button>
                         </div>
@@ -306,13 +384,13 @@ export default function GuestSubmit() {
                         <Button
                             type="submit"
                             disabled={form.processing}
-                            className="h-12 w-full rounded-lg bg-[#0b7a3e] text-base font-semibold hover:bg-[#096733]"
+                            className="h-12 w-full rounded-full bg-accent-hot text-base font-semibold text-white hover:bg-accent-hot/90"
                         >
-                            Submit Record
+                            {form.processing ? 'Submitting…' : 'Submit Record'}
                         </Button>
                     </form>
 
-                    <p className="mt-4 text-center text-xs text-gray-500">
+                    <p className="mt-4 text-center text-xs text-muted-foreground">
                         Submit the details of your document — no file upload is needed. Please
                         bring the physical document: department staff will verify the details
                         against it, then accept and encode your record.
@@ -320,6 +398,44 @@ export default function GuestSubmit() {
                 </main>
             </div>
         </>
+    );
+}
+
+function SuccessCheck() {
+    const circleRef = useRef<SVGCircleElement>(null);
+    const checkRef = useRef<SVGPathElement>(null);
+
+    useEffect(() => {
+        if (prefersReducedMotion()) {
+            return;
+        }
+
+        const circle = circleRef.current;
+        const check = checkRef.current;
+        if (!circle || !check) {
+            return;
+        }
+
+        const circleLength = circle.getTotalLength();
+        const checkLength = check.getTotalLength();
+        gsap.set(circle, { strokeDasharray: circleLength, strokeDashoffset: circleLength });
+        gsap.set(check, { strokeDasharray: checkLength, strokeDashoffset: checkLength });
+
+        const timeline = gsap.timeline();
+        timeline
+            .to(circle, { strokeDashoffset: 0, duration: 0.55, ease: 'power2.out' })
+            .to(check, { strokeDashoffset: 0, duration: 0.35, ease: 'power2.out' }, '-=0.15');
+
+        return () => {
+            timeline.kill();
+        };
+    }, []);
+
+    return (
+        <svg viewBox="0 0 64 64" className="mx-auto size-16" role="img" aria-label="Submitted successfully">
+            <circle ref={circleRef} cx="32" cy="32" r="28" fill="none" stroke="#1e7a4a" strokeWidth="3" strokeLinecap="round" transform="rotate(-90 32 32)" />
+            <path ref={checkRef} d="M20 33.5 L28.5 42 L45 24" fill="none" stroke="#1e7a4a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
     );
 }
 

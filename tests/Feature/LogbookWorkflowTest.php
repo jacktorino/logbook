@@ -32,7 +32,7 @@ test('guests can submit multiple subjects in one record', function () {
 
     $response->assertRedirect(route('guest.submit'));
     $this->assertSame(2, Logbook::query()->count());
-    $this->assertDatabaseHas('logbooks', [
+    $this->assertDatabaseHas('logbook_entries', [
         'student_id' => '23050001',
         'full_name' => 'Dela Cruz, Juan',
         'doc_type' => 'Completion',
@@ -41,7 +41,7 @@ test('guests can submit multiple subjects in one record', function () {
         'sender_name' => 'Student',
         'status' => 'Pending',
     ]);
-    $this->assertDatabaseHas('logbooks', [
+    $this->assertDatabaseHas('logbook_entries', [
         'student_id' => '23050001',
         'full_name' => 'Dela Cruz, Juan',
         'doc_type' => 'Correction',
@@ -102,7 +102,7 @@ test('receiver accepts a pending submission and encoder encodes it', function ()
         ->patch(route('logbooks.receive', $logbook))
         ->assertRedirect();
     $logbook->refresh();
-    expect($logbook->status)->toBe('Received')
+    expect($logbook->status)->toBe('Accepted')
         ->and($logbook->received_by)->toBe('receiver1')
         ->and($logbook->received_at)->not->toBeNull();
 
@@ -120,7 +120,7 @@ test('flagging marks a document as needing return without returning it', functio
 
     $logbook = Logbook::factory()->create([
         'received_by' => 'receiver2',
-        'status' => 'Received',
+        'status' => 'Accepted',
         'flagged_for_return' => 0,
     ]);
 
@@ -130,17 +130,102 @@ test('flagging marks a document as needing return without returning it', functio
 
     $logbook->refresh();
     expect($logbook->flagged_for_return)->toBe(1)
-        ->and($logbook->status)->toBe('Received')
+        ->and($logbook->status)->toBe('Accepted')
         ->and($logbook->returned_at)->toBeNull();
 
     $this->actingAs($receiver)
-        ->patch(route('logbooks.return', $logbook))
+        ->patch(route('logbooks.return', $logbook), [
+            'return_reason' => 'Missing signature on the form',
+            'returned_to' => 'Juan Dela Cruz',
+        ])
         ->assertRedirect();
 
     $logbook->refresh();
     expect($logbook->status)->toBe('Returned')
         ->and($logbook->returned_by)->toBe('receiver2')
-        ->and($logbook->returned_at)->not->toBeNull();
+        ->and($logbook->returned_at)->not->toBeNull()
+        ->and($logbook->return_reason)->toBe('Missing signature on the form')
+        ->and($logbook->returned_to)->toBe('Juan Dela Cruz');
+});
+
+test('invalid transitions are rejected', function () {
+    $receiver = User::factory()->receiver()->create(['username' => 'receiver4']);
+    $encoder = User::factory()->encoder()->create(['username' => 'encoder4']);
+
+    $logbook = Logbook::factory()->create([
+        'status' => 'Accepted',
+        'received_by' => 'receiver4',
+        'encoded_by' => null,
+        'encoded_at' => null,
+        'flagged_for_return' => 0,
+    ]);
+
+    // Cannot accept an already-accepted entry.
+    $this->actingAs($receiver)
+        ->patch(route('logbooks.receive', $logbook))
+        ->assertRedirect();
+    $this->assertSame('Accepted', $logbook->refresh()->status);
+
+    // Cannot encode before... (entry is accepted, so encode works) then cannot encode again.
+    $this->actingAs($encoder)
+        ->patch(route('logbooks.encode', $logbook))
+        ->assertRedirect();
+    $this->assertSame('Encoded', $logbook->refresh()->status);
+
+    $this->actingAs($encoder)
+        ->patch(route('logbooks.encode', $logbook))
+        ->assertRedirect();
+    $this->assertSame('Encoded', $logbook->refresh()->status);
+
+    // Receiver cannot use the encoder queue endpoint.
+    $this->actingAs($receiver)
+        ->get(route('encode.index'))
+        ->assertForbidden();
+});
+
+test('analytics totals count encoded entries in range', function () {
+    $admin = User::factory()->admin()->create(['username' => 'admin1']);
+    $encoder = User::factory()->encoder()->create(['username' => 'encoder5']);
+
+    Logbook::factory()->create([
+        'status' => 'Encoded',
+        'encoded_by' => 'encoder5',
+        'encoded_by_id' => $encoder->id,
+        'encoded_at' => now(),
+    ]);
+    Logbook::factory()->create([
+        'status' => 'Accepted',
+        'encoded_by' => null,
+        'encoded_at' => null,
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('analytics.index'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('logbooks/analytics')
+            ->where('summary.total_encoded', 1)
+            ->where('summary.encoded_today', 1));
+});
+
+test('queue and report pages render for the right roles', function () {
+    $receiver = User::factory()->receiver()->create(['username' => 'receiver6']);
+    $encoder = User::factory()->encoder()->create(['username' => 'encoder6']);
+    $admin = User::factory()->admin()->create(['username' => 'admin3']);
+
+    $this->actingAs($receiver)->get(route('verify.index'))->assertOk();
+    $this->actingAs($encoder)->get(route('encode.index'))->assertOk();
+    $this->actingAs($admin)->get(route('returned.index'))->assertOk();
+    $this->actingAs($admin)->get(route('logbook.index'))->assertOk();
+    $this->actingAs($receiver)->get(route('analytics.index'))->assertForbidden();
+});
+
+test('only admins can manage users', function () {
+    $receiver = User::factory()->receiver()->create(['username' => 'receiver5']);
+    $admin = User::factory()->admin()->create(['username' => 'admin2']);
+
+    $this->actingAs($receiver)->get(route('users.index'))->assertForbidden();
+    $this->actingAs($admin)->get(route('users.index'))->assertOk();
 });
 
 test('staff can log a document from its details without a file', function () {
@@ -156,15 +241,15 @@ test('staff can log a document from its details without a file', function () {
         'sender_name' => 'Student',
         'location' => 'Front Desk',
         'doc_type' => 'Completion',
-        'status' => 'Received',
+        'status' => 'Accepted',
     ]);
 
     $response->assertRedirect(route('logbooks.index'));
-    $this->assertDatabaseHas('logbooks', [
+    $this->assertDatabaseHas('logbook_entries', [
         'student_id' => '23050004',
         'full_name' => 'Dela Cruz, Juan',
         'file_name' => 'GE ARTS - Completion',
         'received_by' => 'receiver3',
-        'status' => 'Received',
+        'status' => 'Accepted',
     ]);
 });

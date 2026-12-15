@@ -12,6 +12,20 @@
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
         'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
         'Noto Color Emoji';
+    --font-mono:
+        'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --color-canvas: var(--canvas);
+    --color-card-light: var(--card-light);
+    --color-card-mid: var(--card-mid);
+    --color-card-dark: var(--card-dark);
+    --color-ink: var(--ink);
+    --color-hairline: var(--hairline);
+    --color-mint: var(--mint);
+    --color-mint-text: var(--mint-text);
+    --color-soft-red: var(--soft-red);
+    --color-soft-red-text: var(--soft-red-text);
+    --color-accent-hot: var(--accent-hot);
 
     --radius-lg: var(--radius);
     --radius-md: calc(var(--radius) - 2px);
@@ -62,54 +76,73 @@
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --destructive-foreground: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.87 0 0);
+    --canvas: #f1f0ec;
+    --card-light: #fbfaf7;
+    --card-mid: #d9d8d1;
+    --card-dark: #111111;
+    --ink: #111111;
+    --hairline: #cfcdc5;
+    --mint: #cfebd9;
+    --mint-text: #1e7a4a;
+    --soft-red: #f6d9d3;
+    --soft-red-text: #b3391f;
+    --accent-hot: #f0522d;
+
+    --background: var(--canvas);
+    --foreground: var(--ink);
+    --card: var(--card-light);
+    --card-foreground: var(--ink);
+    --popover: #fbfaf7;
+    --popover-foreground: var(--ink);
+    --primary: #111111;
+    --primary-foreground: #fbfaf7;
+    --secondary: #e9e7e0;
+    --secondary-foreground: #111111;
+    --muted: #e9e7e0;
+    --muted-foreground: #6b6a64;
+    --accent: #e9e7e0;
+    --accent-foreground: #111111;
+    --destructive: #b3391f;
+    --destructive-foreground: #b3391f;
+    --border: var(--hairline);
+    --input: var(--hairline);
+    --ring: #111111;
     --chart-1: oklch(0.646 0.222 41.116);
     --chart-2: oklch(0.6 0.118 184.704);
     --chart-3: oklch(0.398 0.07 227.392);
     --chart-4: oklch(0.828 0.189 84.429);
     --chart-5: oklch(0.769 0.188 70.08);
     --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.87 0 0);
+    --sidebar: #fbfaf7;
+    --sidebar-foreground: #111111;
+    --sidebar-primary: #111111;
+    --sidebar-primary-foreground: #fbfaf7;
+    --sidebar-accent: #e9e7e0;
+    --sidebar-accent-foreground: #111111;
+    --sidebar-border: var(--hairline);
+    --sidebar-ring: #111111;
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.145 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.145 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.985 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
+    --canvas: #0e0e0d;
+    --card-light: #1a1917;
+    --card-mid: #2a2926;
+    --card-dark: #f1f0ec;
+    --ink: #f1f0ec;
+    --hairline: #3a3935;
+
+    --background: var(--canvas);
+    --foreground: var(--ink);
+    --card: var(--card-light);
+    --card-foreground: var(--ink);
+    --popover: #1a1917;
+    --popover-foreground: var(--ink);
+    --primary: #f1f0ec;
+    --primary-foreground: #111111;
+    --secondary: #2a2926;
+    --secondary-foreground: #f1f0ec;
+    --muted: #2a2926;
+    --muted-foreground: #a8a69e;
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.396 0.141 25.723);
@@ -130,6 +163,87 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(0.269 0 0);
     --sidebar-ring: oklch(0.439 0 0);
+}
+
+@keyframes shimmer-sweep {
+    0% {
+        background-position: -200% 50%;
+    }
+    100% {
+        background-position: 200% 50%;
+    }
+}
+
+@keyframes organic-shimmer {
+    0% {
+        background-position: 0% 40%, 100% 60%;
+    }
+    50% {
+        background-position: 80% 60%, 20% 30%;
+    }
+    100% {
+        background-position: 0% 40%, 100% 60%;
+    }
+}
+
+.shimmer-text {
+    background: linear-gradient(
+        100deg,
+        currentColor 35%,
+        color-mix(in srgb, currentColor 45%, transparent) 50%,
+        currentColor 65%
+    );
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: shimmer-sweep 2.8s ease-in-out infinite;
+}
+
+.organic-shimmer {
+    background-image:
+        radial-gradient(ellipse 60% 50% at 20% 30%, rgb(255 255 255 / 0.07), transparent 70%),
+        radial-gradient(ellipse 50% 60% at 80% 70%, rgb(255 255 255 / 0.05), transparent 70%);
+    background-size: 160% 160%, 140% 140%;
+    animation: organic-shimmer 14s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .shimmer-text,
+    .organic-shimmer {
+        animation: none;
+    }
+}
+
+@media print {
+    @page {
+        size: landscape;
+        margin: 12mm;
+    }
+    body {
+        background: #fff !important;
+        color: #000 !important;
+    }
+    .no-print,
+    [data-print-hide],
+    header,
+    nav,
+    [data-slot='sidebar-wrapper'],
+    [data-slot='sidebar'] {
+        display: none !important;
+    }
+    main,
+    div {
+        overflow: visible !important;
+    }
+    table {
+        width: 100% !important;
+        border-collapse: collapse !important;
+    }
+    th,
+    td {
+        border: 1px solid #ccc !important;
+        padding: 6px !important;
+    }
 }
 
 @layer base {

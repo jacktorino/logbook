@@ -1,26 +1,26 @@
 import { Head, Link, router } from '@inertiajs/react';
+import gsap from 'gsap';
 import {
-    Copy,
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
+    ChevronRight,
     CornerUpLeft,
+    Download,
     Flag,
     FlagOff,
     MoreHorizontal,
     Pencil,
     Plus,
     Search,
+    Star,
     Trash2,
     X,
 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import ReturnDialog from '@/components/return-dialog';
+import VerifyDialog, { type VerifyAction } from '@/components/verify-dialog';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -29,42 +29,18 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { dashboard } from '@/routes';
-import { useState } from 'react';
-
-type Logbook = {
-    id: number;
-    student_id: string;
-    full_name: string;
-    email_address: string | null;
-    grade_info: string;
-    subject_code: string;
-    school_year: string;
-    date_received: string;
-    sender_name: string;
-    location: string | null;
-    submitted_at: string | null;
-    log_date: string | null;
-    log_timestamp: string | null;
-    doc_type: string;
-    file_name: string;
-    file_link: string | null;
-    uploaded_by: string;
-    received_by: string | null;
-    receiver_name?: string | null;
-    received_at: string | null;
-    encoded_by: string | null;
-    encoded_at: string | null;
-    flagged_for_return: number;
-    status: string;
-    remarks: string | null;
-};
-
-type Paginated<T> = {
-    data: T[];
-    links: { url: string | null; label: string; active: boolean }[];
-    total?: number;
-};
+import {
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+} from '@/components/ui/sheet';
+import DrawCheckbox from '@/motion/DrawCheckbox';
+import TitleReveal from '@/motion/TitleReveal';
+import { prefersReducedMotion } from '@/motion/reduced-motion';
+import { formatEntryDateTime, formatSubmittedAt, type LogbookEntry, type Paginated } from '@/types/logbook';
+import { cn } from '@/lib/utils';
 
 type Counts = {
     all: number;
@@ -77,9 +53,8 @@ type Counts = {
 };
 
 type Props = {
-    logbooks: Paginated<Logbook>;
-    filters: { search?: string; status?: string; flagged?: boolean; period?: string };
-    period?: string;
+    logbooks: Paginated<LogbookEntry>;
+    filters: { search?: string; status?: string; flagged?: boolean; period?: string; sort?: string | null; dir?: string | null };
     counts?: Counts;
     stats?: Counts;
     canManageAll: boolean;
@@ -87,50 +62,45 @@ type Props = {
     canReceive: boolean;
 };
 
-const dateTimeFormat = new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-});
+type TabKey = 'all' | 'Pending' | 'Accepted' | 'Encoded' | 'Returned' | 'needs_return';
 
-function formatDateTime(value: string | null): string {
-    if (!value) {
-        return '—';
-    }
+const TABS: { key: TabKey; label: string }[] = [
+    { key: 'all', label: 'All' },
+    { key: 'Pending', label: 'Pending' },
+    { key: 'Accepted', label: 'Accepted' },
+    { key: 'Encoded', label: 'Encoded' },
+    { key: 'Returned', label: 'Returned' },
+    { key: 'needs_return', label: 'Needs return' },
+];
 
-    // Format the stored wall-clock time directly so it is not shifted by the browser timezone.
-    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-    if (match) {
-        const [, year, month, day, hour, minute] = match;
-        return dateTimeFormat.format(
-            new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute)),
-        );
-    }
+function StatusPill({ status }: { status: string }) {
+    const styles: Record<string, string> = {
+        Pending: 'border-amber-300/70 bg-amber-50 text-amber-900',
+        Accepted: 'border-mint bg-mint/70 text-mint-text',
+        Encoded: 'border-hairline bg-muted text-foreground',
+        Returned: 'border-soft-red bg-soft-red/70 text-soft-red-text',
+    };
+    const dots: Record<string, string> = {
+        Pending: 'bg-amber-500',
+        Accepted: 'bg-mint-text',
+        Encoded: 'bg-ink',
+        Returned: 'bg-soft-red-text',
+    };
 
-    return dateTimeFormat.format(new Date(value));
+    return (
+        <span
+            className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
+                styles[status] ?? 'border-hairline bg-muted text-foreground',
+            )}
+        >
+            <span className={cn('size-1.5 rounded-full', dots[status] ?? 'bg-muted-foreground')} />
+            {status}
+        </span>
+    );
 }
 
-function formatSubmitted(row: Logbook): string {
-    if (row.submitted_at) {
-        return formatDateTime(row.submitted_at);
-    }
-    if (row.log_date) {
-        return row.log_timestamp ? `${row.log_date}, ${row.log_timestamp}` : row.log_date;
-    }
-    return '—';
-}
-
-export default function LogbooksIndex({
-    logbooks,
-    filters,
-    counts: countsProp,
-    stats,
-    canEncode,
-    canReceive,
-}: Props) {
+export default function LogbooksIndex({ logbooks, filters, counts: countsProp, stats, canEncode, canReceive }: Props) {
     const counts: Counts = countsProp ?? stats ?? {
         all: logbooks.total ?? logbooks.data.length,
         pending: 0,
@@ -139,35 +109,47 @@ export default function LogbooksIndex({
         returned: 0,
     };
     const needsReturnCount = counts.needs_return ?? counts.flagged ?? 0;
-    const [search, setSearch] = useState(filters.search ?? '');
-    const [verifyAction, setVerifyAction] = useState<{
-        type: 'receive' | 'encode';
-        row: Logbook;
-    } | null>(null);
-    const [verified, setVerified] = useState(false);
 
+    const [search, setSearch] = useState(filters.search ?? '');
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+    const [pinnedIds, setPinnedIds] = useState<number[]>([]);
+    const [drawerEntry, setDrawerEntry] = useState<LogbookEntry | null>(null);
+    const [verifyAction, setVerifyAction] = useState<VerifyAction | null>(null);
+    const [returnEntry, setReturnEntry] = useState<LogbookEntry | null>(null);
+    const searchRef = useRef<HTMLInputElement>(null);
+
+    const activeTab: TabKey = filters.flagged ? 'needs_return' : ((filters.status as TabKey | undefined) ?? 'all');
     const hasActiveFilters = Boolean(search || filters.status || filters.flagged);
 
-    const statusOptions: { value: string; label: string }[] = [
-        { value: '', label: `All statuses (${counts.all})` },
-        { value: 'Pending', label: `Pending (${counts.pending})` },
-        { value: 'Received', label: `Accepted (${counts.accepted})` },
-        { value: 'Encoded', label: `Encoded (${counts.encoded})` },
-        { value: 'Returned', label: `Returned (${counts.returned})` },
-        { value: 'needs_return', label: `Needs return (${needsReturnCount})` },
-    ];
-
-    const selectedStatus = filters.flagged ? 'needs_return' : (filters.status ?? '');
-
-    function goTo(params: { search?: string; status?: string; flagged?: number }) {
-        router.get('/logbooks', params, { preserveState: true, replace: true });
+    function tabCount(key: TabKey): number {
+        switch (key) {
+            case 'all':
+                return counts.all;
+            case 'Pending':
+                return counts.pending;
+            case 'Accepted':
+                return counts.accepted;
+            case 'Encoded':
+                return counts.encoded;
+            case 'Returned':
+                return counts.returned;
+            case 'needs_return':
+                return needsReturnCount;
+        }
     }
 
-    function applyStatus(value: string) {
+    function goTo(params: { search?: string; status?: string; flagged?: number; sort?: string; dir?: string }) {
+        router.get('/logbook', params, { preserveState: true, replace: true });
+    }
+
+    function applyTab(key: TabKey) {
+        setSelectedIds([]);
         goTo({
             search: search || undefined,
-            status: value && value !== 'needs_return' ? value : undefined,
-            flagged: value === 'needs_return' ? 1 : undefined,
+            status: key !== 'all' && key !== 'needs_return' ? key : undefined,
+            flagged: key === 'needs_return' ? 1 : undefined,
+            sort: filters.sort ?? undefined,
+            dir: filters.dir ?? undefined,
         });
     }
 
@@ -177,384 +159,438 @@ export default function LogbooksIndex({
             search: search || undefined,
             status: filters.status || undefined,
             flagged: filters.flagged ? 1 : undefined,
+            sort: filters.sort ?? undefined,
+            dir: filters.dir ?? undefined,
         });
+    }
+
+    function clearSearch() {
+        const input = searchRef.current;
+        const finish = () => {
+            setSearch('');
+            goTo({
+                status: filters.status || undefined,
+                flagged: filters.flagged ? 1 : undefined,
+                sort: filters.sort ?? undefined,
+                dir: filters.dir ?? undefined,
+            });
+        };
+
+        if (input && !prefersReducedMotion()) {
+            gsap.to(input, {
+                opacity: 0,
+                filter: 'blur(4px)',
+                duration: 0.18,
+                ease: 'power2.out',
+                onComplete: () => {
+                    finish();
+                    gsap.fromTo(input, { opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.25, ease: 'power2.out' });
+                },
+            });
+        } else {
+            finish();
+        }
     }
 
     function clearFilters() {
         setSearch('');
+        setSelectedIds([]);
         goTo({});
     }
 
+    function toggleSort(column: string) {
+        const nextDir = filters.sort === column && filters.dir !== 'asc' ? 'asc' : 'desc';
+        goTo({
+            search: search || undefined,
+            status: filters.status || undefined,
+            flagged: filters.flagged ? 1 : undefined,
+            sort: column,
+            dir: nextDir,
+        });
+    }
+
+    function sortIcon(column: string) {
+        if (filters.sort !== column) {
+            return <ArrowUpDown className="size-3.5 opacity-60" strokeWidth={1.5} />;
+        }
+        return filters.dir === 'asc' ? (
+            <ArrowUp className="size-3.5" strokeWidth={1.5} />
+        ) : (
+            <ArrowDown className="size-3.5" strokeWidth={1.5} />
+        );
+    }
+
+    const pageIds = logbooks.data.map((entry) => entry.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+
+    function toggleSelectAll(checked: boolean) {
+        setSelectedIds(checked ? pageIds : []);
+    }
+
+    function toggleSelect(id: number, checked: boolean) {
+        setSelectedIds((current) => (checked ? [...current, id] : current.filter((item) => item !== id)));
+    }
+
+    function togglePin(entry: LogbookEntry, event: React.MouseEvent<HTMLButtonElement>) {
+        const pinned = pinnedIds.includes(entry.id);
+        setPinnedIds((current) => (pinned ? current.filter((id) => id !== entry.id) : [...current, entry.id]));
+
+        if (!prefersReducedMotion()) {
+            gsap.fromTo(
+                event.currentTarget,
+                { scale: pinned ? 1 : 0.7 },
+                { scale: 1, duration: 0.35, ease: 'back.out(3)' },
+            );
+        }
+    }
+
+    function exportCsv(entries: LogbookEntry[], filename: string) {
+        const header = 'Reference,Batch,Student ID,Student,Program,Subject,Title,Type,Term,Grade,Status,Submitted by,Submitted at,Received by,Received at,Encoded by,Encoded at\n';
+        const rows = entries
+            .map((entry) =>
+                [
+                    entry.reference_no ?? '',
+                    entry.batch_id ?? '',
+                    entry.student_id,
+                    `"${entry.full_name.replaceAll('"', '""')}"`,
+                    `"${(entry.program ?? '').replaceAll('"', '""')}"`,
+                    entry.subject_code,
+                    `"${(entry.subject_title ?? '').replaceAll('"', '""')}"`,
+                    entry.doc_type,
+                    entry.school_year,
+                    entry.grade_info,
+                    entry.status,
+                    entry.sender_name,
+                    entry.submitted_at ?? '',
+                    entry.received_by ?? '',
+                    entry.received_at ?? '',
+                    entry.encoded_by ?? '',
+                    entry.encoded_at ?? '',
+                ].join(','),
+            )
+            .join('\n');
+        const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        URL.revokeObjectURL(url);
+    }
+
     function destroy(id: number) {
-        if (confirm('Delete this record?')) {
+        if (confirm('Delete this entry?')) {
             router.delete(`/logbooks/${id}`);
         }
     }
 
-    function openVerification(type: 'receive' | 'encode', row: Logbook) {
-        setVerifyAction({ type, row });
-        setVerified(false);
-    }
-
-    function confirmVerification() {
-        if (!verifyAction || !verified) {
-            return;
-        }
-
-        const url =
-            verifyAction.type === 'receive'
-                ? `/logbooks/${verifyAction.row.id}/receive`
-                : `/logbooks/${verifyAction.row.id}/encode`;
-
-        router.patch(url, {}, {
-            preserveScroll: true,
-            onSuccess: () => {
-                setVerifyAction(null);
-                setVerified(false);
-            },
-        });
-    }
-
-    function flag(id: number) {
-        if (
-            confirm(
-                'Flag this document for return?\n\nUse this when the physical document is missing, incomplete, or the submitted details do not match.',
-            )
-        ) {
-            router.patch(`/logbooks/${id}/flag`, {}, { preserveScroll: true });
+    function flag(entry: LogbookEntry) {
+        if (confirm('Flag this entry for return? Use this when the physical document is missing, incomplete, or the details do not match.')) {
+            router.patch(`/logbooks/${entry.id}/flag`, {}, { preserveScroll: true });
         }
     }
 
-    function unflag(id: number) {
-        router.patch(`/logbooks/${id}/unflag`, {}, { preserveScroll: true });
-    }
-
-    function markReturned(id: number) {
-        if (confirm('Mark this document as returned with the current date and time?')) {
-            router.patch(`/logbooks/${id}/return`, {}, { preserveScroll: true });
-        }
+    function unflag(entry: LogbookEntry) {
+        router.patch(`/logbooks/${entry.id}/unflag`, {}, { preserveScroll: true });
     }
 
     return (
         <>
-            <Head title="Incoming Forms" />
-            <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 p-4 sm:p-6">
+            <Head title="Logbook" />
+            <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                            Incoming Forms
-                        </h1>
+                        <TitleReveal text="Logbook" className="text-[40px] font-semibold leading-tight tracking-tight text-foreground" />
                         <p className="mt-1 text-sm text-muted-foreground">
-                            Submitters send the document details only. Verify them against the
-                            physical document, then accept or encode.
+                            {counts.pending > 0
+                                ? `${counts.pending} ${counts.pending === 1 ? 'document needs' : 'documents need'} verification.`
+                                : 'All submitted documents have been verified.'}
                         </p>
                     </div>
-                    <Button asChild>
-                        <Link href="/logbooks/create">
-                            <Plus className="mr-1.5 size-4" />
-                            Log a document
-                        </Link>
-                    </Button>
-                </div>
-
-                <div className="grid grid-cols-2 overflow-hidden rounded-xl border bg-card shadow-sm lg:grid-cols-4">
-                    <SummaryStat label="Awaiting acceptance" value={counts.pending} highlight />
-                    <SummaryStat label="Accepted" value={counts.accepted} />
-                    <SummaryStat label="Encoded" value={counts.encoded} />
-                    <SummaryStat label="Returned" value={counts.returned} />
-                </div>
-
-                {needsReturnCount > 0 && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                        <Flag className="size-4 shrink-0" />
-                        <span>
-                            {needsReturnCount}{' '}
-                            {needsReturnCount === 1 ? 'document is' : 'documents are'} flagged for
-                            return.
-                        </span>
-                        {!filters.flagged ? (
-                            <button
-                                type="button"
-                                onClick={() => applyStatus('needs_return')}
-                                className="ml-auto font-medium underline underline-offset-4 hover:no-underline"
-                            >
-                                View flagged documents
-                            </button>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={clearFilters}
-                                className="ml-auto font-medium underline underline-offset-4 hover:no-underline"
-                            >
-                                Show all documents
-                            </button>
-                        )}
+                    <div className="flex items-center gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="rounded-full border-hairline bg-card-light"
+                            onClick={() => exportCsv(logbooks.data, 'logbook-page.csv')}
+                        >
+                            <Download className="mr-1.5 size-4" strokeWidth={1.5} />
+                            Export CSV
+                        </Button>
+                        <Button className="rounded-full bg-accent-hot text-white hover:bg-accent-hot/90" asChild>
+                            <Link href="/logbooks/create">
+                                <Plus className="mr-1.5 size-4" strokeWidth={1.5} />
+                                Log document
+                            </Link>
+                        </Button>
                     </div>
-                )}
+                </div>
 
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <form onSubmit={applySearch} className="relative w-full sm:max-w-sm">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="inline-flex max-w-full flex-wrap gap-1 rounded-full bg-ink/[0.06] p-1 dark:bg-white/10" role="tablist" aria-label="Filter by status">
+                        {TABS.map((tab) => {
+                            const active = activeTab === tab.key;
+                            return (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={active}
+                                    onClick={() => applyTab(tab.key)}
+                                    className={cn(
+                                        'flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ink',
+                                        active ? 'bg-card-light text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                                    )}
+                                >
+                                    {tab.label}
+                                    <span className={cn('rounded-full px-1.5 py-px font-mono text-[10px] font-semibold leading-4', active ? 'bg-ink/10 text-foreground' : 'bg-ink/[0.07] text-muted-foreground dark:bg-white/10')}>
+                                        {tabCount(tab.key)}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <form onSubmit={applySearch} className="relative w-full sm:w-80">
+                        <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
                         <Input
+                            ref={searchRef}
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search by student ID, name, or subject"
-                            className="h-10 pl-9"
+                            placeholder="Search reference, student ID, name, or subject"
+                            className="h-10 rounded-full border-hairline bg-card-light pl-10 pr-9 shadow-sm focus-visible:ring-ink"
                         />
+                        {search && (
+                            <button
+                                type="button"
+                                onClick={clearSearch}
+                                aria-label="Clear search"
+                                className="absolute right-2.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                            >
+                                <X className="size-3.5" strokeWidth={1.5} />
+                            </button>
+                        )}
                     </form>
 
-                    <select
-                        value={selectedStatus}
-                        onChange={(e) => applyStatus(e.target.value)}
-                        className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs"
-                        aria-label="Filter by status"
-                    >
-                        {statusOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                                {option.label}
-                            </option>
-                        ))}
-                    </select>
-
                     {hasActiveFilters && (
-                        <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
-                            <X className="mr-1.5 size-4" />
+                        <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={clearFilters}>
+                            <X className="mr-1.5 size-4" strokeWidth={1.5} />
                             Clear filters
                         </Button>
                     )}
 
-                    <span className="text-sm text-muted-foreground sm:ml-auto">
-                        {logbooks.total ?? counts.all} document
-                        {(logbooks.total ?? counts.all) === 1 ? '' : 's'}
+                    <span className="ml-auto text-sm text-muted-foreground">
+                        {(logbooks.total ?? counts.all).toLocaleString()} entries
                     </span>
                 </div>
 
-                <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+                {selectedIds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-hairline bg-card-light px-4 py-2.5 text-sm shadow-sm">
+                        <span className="font-medium text-foreground">{selectedIds.length} selected</span>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="rounded-full"
+                            onClick={() => exportCsv(logbooks.data.filter((entry) => selectedIds.includes(entry.id)), 'logbook-selected.csv')}
+                        >
+                            <Download className="mr-1.5 size-3.5" strokeWidth={1.5} />
+                            Export selected
+                        </Button>
+                        <button
+                            type="button"
+                            onClick={() => setSelectedIds([])}
+                            className="ml-auto font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        >
+                            Clear selection
+                        </button>
+                    </div>
+                )}
+
+                <div className="overflow-hidden rounded-[24px] border border-hairline bg-card-light shadow-sm">
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[960px] text-sm">
+                        <table className="w-full min-w-[1080px] text-sm">
                             <thead>
-                                <tr className="border-b bg-muted/40 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                                    <th className="px-4 py-3">Student</th>
-                                    <th className="px-4 py-3">Subject</th>
-                                    <th className="px-4 py-3">Grade</th>
-                                    <th className="px-4 py-3">Submitted</th>
-                                    <th className="px-4 py-3">Handled by</th>
-                                    <th className="px-4 py-3">Status</th>
-                                    <th className="px-4 py-3">Encoded</th>
+                                <tr className="border-b border-hairline bg-muted/40 text-left text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                                    <th className="w-10 px-4 py-3">
+                                        <span className="sr-only">Select all</span>
+                                        <DrawCheckbox id="select-all" label="" checked={allSelected} onCheckedChange={toggleSelectAll} />
+                                    </th>
+                                    <th className="px-3 py-3">
+                                        <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-foreground" onClick={() => toggleSort('reference_no')}>
+                                            Reference {sortIcon('reference_no')}
+                                        </button>
+                                    </th>
+                                    <th className="px-3 py-3">Student</th>
+                                    <th className="px-3 py-3">Subject</th>
+                                    <th className="px-3 py-3">Term</th>
+                                    <th className="px-3 py-3">Type</th>
+                                    <th className="px-3 py-3">Grade</th>
+                                    <th className="px-3 py-3">
+                                        <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-foreground" onClick={() => toggleSort('submitted_at')}>
+                                            Submitted {sortIcon('submitted_at')}
+                                        </button>
+                                    </th>
+                                    <th className="px-3 py-3">Receiver</th>
+                                    <th className="px-3 py-3">Status</th>
+                                    <th className="px-3 py-3">
+                                        <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-foreground" onClick={() => toggleSort('encoded_at')}>
+                                            Encoded {sortIcon('encoded_at')}
+                                        </button>
+                                    </th>
                                     <th className="px-4 py-3 text-right">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {logbooks.data.length === 0 ? (
                                     <tr>
-                                        <td colSpan={8} className="px-4 py-12 text-center">
-                                            <p className="font-medium text-foreground">
-                                                No documents found
-                                            </p>
+                                        <td colSpan={12} className="px-4 py-14 text-center">
+                                            <p className="font-medium text-foreground">No entries found</p>
                                             <p className="mt-1 text-sm text-muted-foreground">
-                                                {hasActiveFilters
-                                                    ? 'Try a different search or clear the filters.'
-                                                    : 'New submissions will appear here once received.'}
+                                                {hasActiveFilters ? 'Try a different search or clear the filters.' : 'Submissions will appear here once received.'}
                                             </p>
-                                            {hasActiveFilters ? (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    className="mt-4"
-                                                    onClick={clearFilters}
-                                                >
+                                            {hasActiveFilters && (
+                                                <Button variant="outline" size="sm" className="mt-4 rounded-full" onClick={clearFilters}>
                                                     Clear filters
-                                                </Button>
-                                            ) : (
-                                                <Button size="sm" className="mt-4" asChild>
-                                                    <Link href="/logbooks/create">
-                                                        Log a document
-                                                    </Link>
                                                 </Button>
                                             )}
                                         </td>
                                     </tr>
                                 ) : (
-                                    logbooks.data.map((row) => {
-                                        const needsReturn =
-                                            row.flagged_for_return === 1 && row.status !== 'Returned';
-                                        const receiver =
-                                            row.receiver_name || row.received_by || null;
+                                    logbooks.data.map((entry) => {
+                                        const needsReturn = entry.flagged_for_return === 1 && entry.status !== 'Returned';
+                                        const pinned = pinnedIds.includes(entry.id);
+                                        const expanded = drawerEntry?.id === entry.id;
 
                                         return (
                                             <tr
-                                                key={row.id}
-                                                className="border-b align-top last:border-0 hover:bg-muted/30"
+                                                key={entry.id}
+                                                className="cursor-pointer border-b border-hairline/70 align-top transition-colors last:border-0 hover:bg-muted/30"
+                                                onClick={() => setDrawerEntry(entry)}
                                             >
-                                                <td className="px-4 py-3">
-                                                    <div className="font-medium text-foreground">
-                                                        {row.full_name}
-                                                    </div>
-                                                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                                                        <span>{row.student_id}</span>
+                                                <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                                                    <DrawCheckbox
+                                                        id={`select-entry-${entry.id}`}
+                                                        label=""
+                                                        checked={selectedIds.includes(entry.id)}
+                                                        onCheckedChange={(checked) => toggleSelect(entry.id, checked)}
+                                                    />
+                                                </td>
+                                                <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-muted-foreground">
+                                                    {entry.reference_no ?? `#${entry.id}`}
+                                                </td>
+                                                <td className="px-3 py-3">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="font-medium text-foreground">{entry.full_name}</span>
                                                         <button
                                                             type="button"
-                                                            title="Copy student ID"
-                                                            aria-label="Copy student ID"
-                                                            className="transition hover:text-foreground"
-                                                            onClick={() =>
-                                                                navigator.clipboard?.writeText(
-                                                                    row.student_id,
-                                                                )
-                                                            }
+                                                            aria-label={pinned ? 'Unpin entry' : 'Pin entry'}
+                                                            title={pinned ? 'Unpin entry' : 'Pin entry'}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                togglePin(entry, e);
+                                                            }}
+                                                            className={cn(
+                                                                'grid size-6 place-items-center rounded-full transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ink',
+                                                                pinned ? 'text-accent-hot' : 'text-muted-foreground',
+                                                            )}
                                                         >
-                                                            <Copy className="size-3" />
+                                                            <Star className={cn('size-3.5', pinned && 'fill-current')} strokeWidth={1.5} />
                                                         </button>
                                                     </div>
-                                                </td>
-
-                                                <td className="px-4 py-3">
-                                                    <div className="font-medium text-foreground">
-                                                        {row.subject_code}
-                                                    </div>
                                                     <div className="mt-0.5 text-xs text-muted-foreground">
-                                                        {row.doc_type} · {row.school_year}
+                                                        {entry.student_id}
+                                                        {entry.program ? ` · ${entry.program}` : ''}
                                                     </div>
                                                 </td>
-
-                                                <td className="px-4 py-3 text-foreground">
-                                                    {row.grade_info}
+                                                <td className="px-3 py-3">
+                                                    <div className="font-medium text-foreground">{entry.subject_code}</div>
+                                                    {entry.subject_title && <div className="mt-0.5 text-xs text-muted-foreground">{entry.subject_title}</div>}
                                                 </td>
-
-                                                <td className="whitespace-nowrap px-4 py-3">
-                                                    <div className="text-foreground">
-                                                        {formatSubmitted(row)}
-                                                    </div>
+                                                <td className="whitespace-nowrap px-3 py-3 text-foreground">{entry.school_year}</td>
+                                                <td className="whitespace-nowrap px-3 py-3 text-foreground">{entry.doc_type}</td>
+                                                <td className="whitespace-nowrap px-3 py-3 text-foreground">{entry.grade_info}</td>
+                                                <td className="whitespace-nowrap px-3 py-3">
+                                                    <div className="text-foreground">{formatSubmittedAt(entry)}</div>
                                                     <div className="mt-0.5 text-xs text-muted-foreground">
-                                                        by {row.sender_name}
-                                                        {row.location ? ` · ${row.location}` : ''}
+                                                        by {entry.sender_name}
+                                                        {entry.location ? ` · ${entry.location}` : ''}
                                                     </div>
                                                 </td>
-
-                                                <td className="px-4 py-3">
-                                                    {receiver ? (
-                                                        <>
-                                                            <div className="text-foreground">
-                                                                {receiver}
-                                                            </div>
-                                                            <div className="mt-0.5 text-xs text-muted-foreground">
-                                                                {row.encoded_by
-                                                                    ? `Encoded by ${row.encoded_by}`
-                                                                    : 'Received'}
-                                                            </div>
-                                                        </>
-                                                    ) : (
-                                                        <span className="text-muted-foreground">
-                                                            Not yet accepted
-                                                        </span>
-                                                    )}
-                                                </td>
-
-                                                <td className="px-4 py-3">
-                                                    <StatusBadge status={row.status} />
+                                                <td className="whitespace-nowrap px-3 py-3 text-foreground">{entry.receiver_name || entry.received_by || <span className="text-muted-foreground">—</span>}</td>
+                                                <td className="px-3 py-3">
+                                                    <StatusPill status={entry.status} />
                                                     {needsReturn && (
-                                                        <div className="mt-1.5 flex items-center gap-1 text-xs font-medium text-amber-700">
-                                                            <Flag className="size-3" />
+                                                        <div className="mt-1.5 flex items-center gap-1 text-xs font-medium text-soft-red-text">
+                                                            <Flag className="size-3" strokeWidth={1.5} />
                                                             Needs return
                                                         </div>
                                                     )}
                                                 </td>
-
-                                                <td className="whitespace-nowrap px-4 py-3 text-foreground">
-                                                    {row.encoded_at ? (
-                                                        formatDateTime(row.encoded_at)
-                                                    ) : (
-                                                        <span className="text-muted-foreground">—</span>
-                                                    )}
+                                                <td className="whitespace-nowrap px-3 py-3 text-foreground">
+                                                    {entry.encoded_at ? formatEntryDateTime(entry.encoded_at) : <span className="text-muted-foreground">—</span>}
                                                 </td>
-
-                                                <td className="px-4 py-3">
+                                                <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                                                     <div className="flex items-center justify-end gap-1">
-                                                        {canReceive &&
-                                                            row.status === 'Pending' &&
-                                                            !row.received_by && (
-                                                                <Button
-                                                                    size="sm"
-                                                                    data-testid="accept-document"
-                                                                    onClick={() => openVerification('receive', row)}
-                                                                >
-                                                                    Accept
-                                                                </Button>
-                                                            )}
-                                                        {canEncode &&
-                                                            row.received_by &&
-                                                            row.status === 'Received' && (
-                                                                <Button
-                                                                    size="sm"
-                                                                    data-testid="encode-document"
-                                                                    onClick={() => openVerification('encode', row)}
-                                                                >
-                                                                    Encode
-                                                                </Button>
-                                                            )}
+                                                        {canReceive && entry.status === 'Pending' && !entry.received_by && (
+                                                            <Button size="sm" className="rounded-full bg-ink text-canvas hover:bg-ink/85" data-testid="accept-document" onClick={() => setVerifyAction({ type: 'receive', entry })}>
+                                                                Accept
+                                                            </Button>
+                                                        )}
+                                                        {canEncode && entry.received_by && entry.status === 'Accepted' && (
+                                                            <Button size="sm" className="rounded-full bg-ink text-canvas hover:bg-ink/85" data-testid="encode-document" onClick={() => setVerifyAction({ type: 'encode', entry })}>
+                                                                Encode
+                                                            </Button>
+                                                        )}
 
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            className="size-8"
-                                                            asChild
-                                                            title="Edit"
-                                                        >
-                                                            <Link href={`/logbooks/${row.id}/edit`}>
-                                                                <Pencil className="size-4" />
+                                                        <Button variant="ghost" size="icon" className="size-8 rounded-full" asChild title="Edit">
+                                                            <Link href={`/logbooks/${entry.id}/edit`}>
+                                                                <Pencil className="size-4" strokeWidth={1.5} />
                                                                 <span className="sr-only">Edit</span>
                                                             </Link>
                                                         </Button>
 
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            className="size-8 rounded-full"
+                                                            aria-label="View details"
+                                                            title="View details"
+                                                            aria-expanded={expanded}
+                                                            onClick={() => setDrawerEntry(entry)}
+                                                        >
+                                                            <ChevronRight className={cn('size-4 transition-transform duration-300', expanded && 'rotate-90')} strokeWidth={1.5} />
+                                                        </Button>
+
                                                         <DropdownMenu>
                                                             <DropdownMenuTrigger asChild>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    className="size-8"
-                                                                    aria-label="More actions"
-                                                                >
-                                                                    <MoreHorizontal className="size-4" />
+                                                                <Button variant="ghost" size="icon" className="size-8 rounded-full" aria-label="More actions">
+                                                                    <MoreHorizontal className="size-4" strokeWidth={1.5} />
                                                                 </Button>
                                                             </DropdownMenuTrigger>
-                                                            <DropdownMenuContent
-                                                                align="end"
-                                                                className="w-52"
-                                                            >
+                                                            <DropdownMenuContent align="end" className="w-52 rounded-2xl">
                                                                 {needsReturn ? (
-                                                                    <DropdownMenuItem
-                                                                        onSelect={() => unflag(row.id)}
-                                                                    >
-                                                                        <FlagOff className="mr-2 size-4" />
+                                                                    <DropdownMenuItem onSelect={() => unflag(entry)}>
+                                                                        <FlagOff className="mr-2 size-4" strokeWidth={1.5} />
                                                                         Remove return flag
                                                                     </DropdownMenuItem>
                                                                 ) : (
-                                                                    row.status !== 'Returned' && (
-                                                                        <DropdownMenuItem
-                                                                            onSelect={() => flag(row.id)}
-                                                                        >
-                                                                            <Flag className="mr-2 size-4" />
+                                                                    entry.status !== 'Returned' && (
+                                                                        <DropdownMenuItem onSelect={() => flag(entry)}>
+                                                                            <Flag className="mr-2 size-4" strokeWidth={1.5} />
                                                                             Flag for return
                                                                         </DropdownMenuItem>
                                                                     )
                                                                 )}
-                                                                {row.received_by &&
-                                                                    row.status !== 'Returned' && (
-                                                                        <DropdownMenuItem
-                                                                            onSelect={() =>
-                                                                                markReturned(row.id)
-                                                                            }
-                                                                        >
-                                                                            <CornerUpLeft className="mr-2 size-4" />
-                                                                            Mark as returned
-                                                                        </DropdownMenuItem>
-                                                                    )}
+                                                                {entry.received_by && entry.status !== 'Returned' && (
+                                                                    <DropdownMenuItem onSelect={() => setReturnEntry(entry)}>
+                                                                        <CornerUpLeft className="mr-2 size-4" strokeWidth={1.5} />
+                                                                        Mark as returned
+                                                                    </DropdownMenuItem>
+                                                                )}
                                                                 <DropdownMenuSeparator />
-                                                                <DropdownMenuItem
-                                                                    className="text-destructive focus:text-destructive"
-                                                                    onSelect={() => destroy(row.id)}
-                                                                >
-                                                                    <Trash2 className="mr-2 size-4" />
+                                                                <DropdownMenuItem className="text-soft-red-text focus:text-soft-red-text" onSelect={() => destroy(entry.id)}>
+                                                                    <Trash2 className="mr-2 size-4" strokeWidth={1.5} />
                                                                     Delete
                                                                 </DropdownMenuItem>
                                                             </DropdownMenuContent>
@@ -570,17 +606,15 @@ export default function LogbooksIndex({
                     </div>
 
                     {logbooks.links.length > 3 && (
-                        <div className="flex flex-wrap items-center gap-1 border-t px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1 border-t border-dashed border-hairline px-4 py-3">
                             {logbooks.links.map((link, i) => (
                                 <Button
                                     key={i}
                                     variant={link.active ? 'default' : 'outline'}
                                     size="sm"
+                                    className="rounded-full"
                                     disabled={!link.url}
-                                    onClick={() =>
-                                        link.url &&
-                                        router.get(link.url, {}, { preserveState: true })
-                                    }
+                                    onClick={() => link.url && router.get(link.url, {}, { preserveState: true })}
                                     dangerouslySetInnerHTML={{ __html: link.label }}
                                 />
                             ))}
@@ -588,182 +622,128 @@ export default function LogbooksIndex({
                     )}
                 </div>
 
-                <Dialog
-                    open={verifyAction !== null}
+                <Sheet
+                    open={drawerEntry !== null}
                     onOpenChange={(open) => {
                         if (!open) {
-                            setVerifyAction(null);
-                            setVerified(false);
+                            setDrawerEntry(null);
                         }
                     }}
                 >
-                    <DialogContent className="sm:max-w-lg">
-                        <DialogHeader>
-                            <DialogTitle>
-                                {verifyAction?.type === 'receive'
-                                    ? 'Verify and accept document'
-                                    : 'Verify and encode document'}
-                            </DialogTitle>
-                            <DialogDescription>
-                                {verifyAction?.type === 'receive'
-                                    ? 'Check these submitted details against the physical document. If anything is incorrect or missing, cancel and flag the document for return instead of accepting it.'
-                                    : 'Check these details against the physical document before encoding. Only encode once everything matches.'}
-                            </DialogDescription>
-                        </DialogHeader>
+                    <SheetContent side="right" className="w-[min(480px,94vw)] overflow-y-auto rounded-l-[24px] border-hairline bg-card-light p-0 sm:max-w-none">
+                        {drawerEntry && (
+                            <div>
+                                <SheetHeader className="border-b border-dashed border-hairline px-6 py-5 text-left">
+                                    <div className="flex items-center gap-2">
+                                        <SheetTitle className="font-mono text-sm font-semibold">{drawerEntry.reference_no ?? `#${drawerEntry.id}`}</SheetTitle>
+                                        <StatusPill status={drawerEntry.status} />
+                                    </div>
+                                    <SheetDescription>
+                                        {drawerEntry.full_name} · {drawerEntry.subject_code} · {drawerEntry.doc_type}
+                                    </SheetDescription>
+                                </SheetHeader>
 
-                        {verifyAction && (
-                            <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-2 rounded-lg border bg-muted/30 px-4 py-3 text-sm">
-                                <dt className="text-muted-foreground">Student</dt>
-                                <dd className="font-medium text-foreground">
-                                    {verifyAction.row.full_name} ({verifyAction.row.student_id})
-                                </dd>
-                                <dt className="text-muted-foreground">Subject</dt>
-                                <dd className="font-medium text-foreground">
-                                    {verifyAction.row.subject_code}
-                                </dd>
-                                <dt className="text-muted-foreground">Form type</dt>
-                                <dd className="font-medium text-foreground">
-                                    {verifyAction.row.doc_type}
-                                </dd>
-                                <dt className="text-muted-foreground">Term</dt>
-                                <dd className="font-medium text-foreground">
-                                    {verifyAction.row.school_year}
-                                </dd>
-                                <dt className="text-muted-foreground">Grade</dt>
-                                <dd className="font-medium text-foreground">
-                                    {verifyAction.row.grade_info}
-                                </dd>
-                                <dt className="text-muted-foreground">Submitted by</dt>
-                                <dd className="font-medium text-foreground">
-                                    {verifyAction.row.sender_name}
-                                    {verifyAction.row.location
-                                        ? ` · ${verifyAction.row.location}`
-                                        : ''}
-                                </dd>
-                                <dt className="text-muted-foreground">Submitted at</dt>
-                                <dd className="font-medium text-foreground">
-                                    {formatSubmitted(verifyAction.row)}
-                                </dd>
-                            </dl>
+                                <div className="space-y-6 px-6 py-5">
+                                    <section>
+                                        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Details</h3>
+                                        <dl className="mt-3 grid grid-cols-[130px_1fr] gap-x-3 gap-y-2 text-sm">
+                                            <dt className="text-muted-foreground">Student</dt>
+                                            <dd className="text-foreground">{drawerEntry.full_name} ({drawerEntry.student_id})</dd>
+                                            {drawerEntry.program && (<><dt className="text-muted-foreground">Program</dt><dd className="text-foreground">{drawerEntry.program}</dd></>)}
+                                            {drawerEntry.department && (<><dt className="text-muted-foreground">Department</dt><dd className="text-foreground">{drawerEntry.department}</dd></>)}
+                                            <dt className="text-muted-foreground">Subject</dt>
+                                            <dd className="text-foreground">{drawerEntry.subject_code}{drawerEntry.subject_title ? ` · ${drawerEntry.subject_title}` : ''}</dd>
+                                            {drawerEntry.instructor && (<><dt className="text-muted-foreground">Instructor</dt><dd className="text-foreground">{drawerEntry.instructor}</dd></>)}
+                                            <dt className="text-muted-foreground">Term</dt>
+                                            <dd className="text-foreground">{drawerEntry.school_year}</dd>
+                                            <dt className="text-muted-foreground">Grade</dt>
+                                            <dd className="text-foreground">{drawerEntry.grade_info}</dd>
+                                            <dt className="text-muted-foreground">Submitted by</dt>
+                                            <dd className="text-foreground">{drawerEntry.sender_name}{drawerEntry.location ? ` · ${drawerEntry.location}` : ''}{drawerEntry.submitted_by_contact ? ` · ${drawerEntry.submitted_by_contact}` : ''}</dd>
+                                            <dt className="text-muted-foreground">Submitted at</dt>
+                                            <dd className="text-foreground">{formatSubmittedAt(drawerEntry)}</dd>
+                                            <dt className="text-muted-foreground">Received by</dt>
+                                            <dd className="text-foreground">{drawerEntry.receiver_name || drawerEntry.received_by || '—'}{drawerEntry.received_at ? ` · ${formatEntryDateTime(drawerEntry.received_at)}` : ''}</dd>
+                                            <dt className="text-muted-foreground">Encoded by</dt>
+                                            <dd className="text-foreground">{drawerEntry.encoded_by || '—'}{drawerEntry.encoded_at ? ` · ${formatEntryDateTime(drawerEntry.encoded_at)}` : ''}</dd>
+                                            {drawerEntry.status === 'Returned' && (
+                                                <>
+                                                    <dt className="text-muted-foreground">Returned by</dt>
+                                                    <dd className="text-foreground">{drawerEntry.returned_by || '—'}{drawerEntry.returned_at ? ` · ${formatEntryDateTime(drawerEntry.returned_at)}` : ''}</dd>
+                                                    <dt className="text-muted-foreground">Returned to</dt>
+                                                    <dd className="text-foreground">{drawerEntry.returned_to || '—'}</dd>
+                                                    <dt className="text-muted-foreground">Reason</dt>
+                                                    <dd className="text-foreground">{drawerEntry.return_reason || '—'}</dd>
+                                                </>
+                                            )}
+                                            {drawerEntry.remarks && (<><dt className="text-muted-foreground">Remarks</dt><dd className="text-foreground">{drawerEntry.remarks}</dd></>)}
+                                        </dl>
+                                    </section>
+
+                                    <section>
+                                        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Timeline</h3>
+                                        {(drawerEntry.events ?? []).length === 0 ? (
+                                            <p className="mt-3 text-sm text-muted-foreground">No recorded events for this entry yet.</p>
+                                        ) : (
+                                            <ol className="mt-3 space-y-0">
+                                                {drawerEntry.events!.map((event, index) => (
+                                                    <li key={event.id} className="relative flex gap-3 pb-4 last:pb-0">
+                                                        {index < drawerEntry.events!.length - 1 && (
+                                                            <span className="absolute left-[5px] top-4 h-full w-px bg-hairline" aria-hidden="true" />
+                                                        )}
+                                                        <span className="relative z-10 mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-card-light bg-ink" />
+                                                        <div className="min-w-0">
+                                                            <p className="text-sm font-medium text-foreground">
+                                                                {event.from_status ? `${event.from_status} → ` : ''}{event.to_status}
+                                                            </p>
+                                                            {event.note && <p className="mt-0.5 text-sm text-muted-foreground">{event.note}</p>}
+                                                            <p className="mt-0.5 text-xs text-muted-foreground">
+                                                                {event.user ? (event.user.name ?? event.user.username) + ' · ' : ''}
+                                                                {formatEntryDateTime(event.created_at)}
+                                                            </p>
+                                                        </div>
+                                                    </li>
+                                                ))}
+                                            </ol>
+                                        )}
+                                    </section>
+
+                                    <div className="flex flex-wrap gap-2 border-t border-dashed border-hairline pt-4">
+                                        {canReceive && drawerEntry.status === 'Pending' && !drawerEntry.received_by && (
+                                            <Button size="sm" className="rounded-full bg-ink text-canvas hover:bg-ink/85" onClick={() => setVerifyAction({ type: 'receive', entry: drawerEntry })}>
+                                                Verify & accept
+                                            </Button>
+                                        )}
+                                        {canEncode && drawerEntry.received_by && drawerEntry.status === 'Accepted' && (
+                                            <Button size="sm" className="rounded-full bg-ink text-canvas hover:bg-ink/85" onClick={() => setVerifyAction({ type: 'encode', entry: drawerEntry })}>
+                                                Verify & encode
+                                            </Button>
+                                        )}
+                                        {drawerEntry.received_by && drawerEntry.status !== 'Returned' && (
+                                            <Button size="sm" variant="outline" className="rounded-full" onClick={() => setReturnEntry(drawerEntry)}>
+                                                Mark as returned
+                                            </Button>
+                                        )}
+                                        <Button size="sm" variant="ghost" className="rounded-full" asChild>
+                                            <Link href={`/logbooks/${drawerEntry.id}`}>Open full record</Link>
+                                        </Button>
+                                    </div>
+                                </div>
+                            </div>
                         )}
+                    </SheetContent>
+                </Sheet>
 
-                        <div className="flex items-start gap-3">
-                            <Checkbox
-                                id="verified-physical-document"
-                                checked={verified}
-                                onCheckedChange={(value) => setVerified(Boolean(value))}
-                            />
-                            <label
-                                htmlFor="verified-physical-document"
-                                className="text-sm leading-snug text-foreground"
-                            >
-                                I have checked the physical document and the details above are
-                                correct.
-                            </label>
-                        </div>
-
-                        <DialogFooter>
-                            <Button
-                                variant="outline"
-                                onClick={() => {
-                                    setVerifyAction(null);
-                                    setVerified(false);
-                                }}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                disabled={!verified}
-                                data-testid="confirm-verification"
-                                onClick={confirmVerification}
-                            >
-                                {verifyAction?.type === 'receive'
-                                    ? 'Verify & accept'
-                                    : 'Verify & encode'}
-                            </Button>
-                        </DialogFooter>
-                    </DialogContent>
-                </Dialog>
+                <VerifyDialog action={verifyAction} onClose={() => setVerifyAction(null)} />
+                <ReturnDialog entry={returnEntry} onClose={() => setReturnEntry(null)} />
             </div>
         </>
     );
 }
 
-function SummaryStat({
-    label,
-    value,
-    highlight = false,
-}: {
-    label: string;
-    value: number;
-    highlight?: boolean;
-}) {
-    return (
-        <div className="border-b px-5 py-4 odd:border-r lg:border-b-0 lg:[&:not(:last-child)]:border-r">
-            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                {label}
-            </div>
-            <div
-                className={`mt-1 text-2xl font-semibold tabular-nums ${
-                    highlight && value > 0 ? 'text-amber-700' : 'text-foreground'
-                }`}
-            >
-                {value}
-            </div>
-        </div>
-    );
-}
-
-function StatusBadge({ status }: { status: string }) {
-    const normalized = status.toLowerCase();
-
-    const styles: Record<string, { label: string; className: string; dot: string }> = {
-        pending: {
-            label: 'Pending',
-            className: 'border-amber-200 bg-amber-50 text-amber-800',
-            dot: 'bg-amber-500',
-        },
-        received: {
-            label: 'Accepted',
-            className: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-            dot: 'bg-emerald-500',
-        },
-        encoded: {
-            label: 'Encoded',
-            className: 'border-sky-200 bg-sky-50 text-sky-800',
-            dot: 'bg-sky-500',
-        },
-        completed: {
-            label: 'Encoded',
-            className: 'border-sky-200 bg-sky-50 text-sky-800',
-            dot: 'bg-sky-500',
-        },
-        returned: {
-            label: 'Returned',
-            className: 'border-rose-200 bg-rose-50 text-rose-800',
-            dot: 'bg-rose-500',
-        },
-    };
-
-    const style = styles[normalized] ?? {
-        label: status,
-        className: 'border-border bg-muted text-foreground',
-        dot: 'bg-muted-foreground',
-    };
-
-    return (
-        <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${style.className}`}
-        >
-            <span className={`size-1.5 rounded-full ${style.dot}`} />
-            {style.label}
-        </span>
-    );
-}
-
 LogbooksIndex.layout = {
     breadcrumbs: [
-        { title: 'Dashboard', href: dashboard() },
-        { title: 'Incoming Forms', href: '/logbooks' },
+        { title: 'Dashboard', href: '/dashboard' },
+        { title: 'Logbook', href: '/logbook' },
     ],
 };

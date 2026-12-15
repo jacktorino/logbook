@@ -2,10 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\AcceptEntry;
+use App\Actions\EncodeEntry;
+use App\Actions\FlagEntryForReturn;
+use App\Actions\ReturnEntry;
+use App\Models\EntryEvent;
 use App\Models\Logbook;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -17,17 +25,7 @@ class LogbookController extends Controller
         $period = $request->input('period') === 'today' ? 'today' : 'all';
         $today = now()->toDateString();
 
-        $baseQuery = Logbook::query();
-        if (! $user->isAdmin()) {
-            $baseQuery->where(function ($q) use ($user) {
-                $q->where('uploaded_by', $user->username)
-                    ->orWhere('received_by', $user->username)
-                    ->orWhere('encoded_by', $user->username)
-                    ->orWhere(function ($pending) {
-                        $pending->where('status', 'Pending')->whereNull('received_by');
-                    });
-            });
-        }
+        $baseQuery = $this->scopedQuery($user);
 
         $inPeriod = fn (string $column) => function ($q) use ($period, $today, $column) {
             if ($period === 'today') {
@@ -39,7 +37,8 @@ class LogbookController extends Controller
             'all' => (clone $baseQuery)->count(),
             'pending' => (clone $baseQuery)->where('status', 'Pending')->when($period === 'today', $inPeriod('submitted_at'))->count(),
             'submitted' => (clone $baseQuery)->where('status', 'Pending')->when($period === 'today', $inPeriod('submitted_at'))->count(),
-            'accepted' => (clone $baseQuery)->where('status', 'Received')->when($period === 'today', $inPeriod('received_at'))->count(),
+            'accepted' => (clone $baseQuery)->where('status', 'Accepted')->when($period === 'today', $inPeriod('received_at'))->count(),
+            'received' => (clone $baseQuery)->where('status', 'Accepted')->when($period === 'today', $inPeriod('received_at'))->count(),
             'encoded' => (clone $baseQuery)->where('status', 'Encoded')->when($period === 'today', $inPeriod('encoded_at'))->count(),
             'returned' => (clone $baseQuery)->where('status', 'Returned')->when($period === 'today', $inPeriod('returned_at'))->count(),
             'needs_return' => (clone $baseQuery)->where('flagged_for_return', 1)->where('status', '!=', 'Returned')->count(),
@@ -47,35 +46,45 @@ class LogbookController extends Controller
         ];
 
         $query = (clone $baseQuery)
-            ->leftJoin('users as receiver_users', 'receiver_users.username', '=', 'logbooks.received_by')
-            ->select('logbooks.*', 'receiver_users.name as receiver_name')
-            ->orderByDesc('logbooks.log_date')
-            ->orderByDesc('logbooks.id');
+            ->leftJoin('users as receiver_users', 'receiver_users.username', '=', 'logbook_entries.received_by')
+            ->select('logbook_entries.*', 'receiver_users.name as receiver_name')
+            ->with(['events.user']);
+
+        $sort = $request->string('sort')->toString();
+        $sortable = ['submitted_at', 'log_date', 'reference_no', 'student_id', 'grade_info', 'encoded_at', 'received_at'];
+        if (in_array($sort, $sortable, true)) {
+            $direction = $request->string('dir')->toString() === 'asc' ? 'asc' : 'desc';
+            $query->orderBy('logbook_entries.'.$sort, $direction)->orderByDesc('logbook_entries.id');
+        } else {
+            $query->orderByDesc('logbook_entries.log_date')->orderByDesc('logbook_entries.id');
+        }
 
         if ($search = $request->string('search')->toString()) {
             $query->where(function ($q) use ($search) {
-                $q->where('logbooks.student_id', 'like', "%{$search}%")
-                    ->orWhere('logbooks.full_name', 'like', "%{$search}%")
-                    ->orWhere('logbooks.subject_code', 'like', "%{$search}%")
-                    ->orWhere('logbooks.file_name', 'like', "%{$search}%")
-                    ->orWhere('logbooks.doc_type', 'like', "%{$search}%")
-                    ->orWhere('logbooks.sender_name', 'like', "%{$search}%")
-                    ->orWhere('logbooks.location', 'like', "%{$search}%");
+                $q->where('logbook_entries.student_id', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.full_name', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.subject_code', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.doc_type', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.sender_name', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.location', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.reference_no', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.program', 'like', "%{$search}%")
+                    ->orWhere('logbook_entries.department', 'like', "%{$search}%");
             });
         }
 
         $status = $request->string('status')->toString();
-        if ($status === 'Accepted') {
-            $status = 'Received';
+        if ($status === 'Received') {
+            $status = 'Accepted';
         }
         if ($status) {
-            $query->where('logbooks.status', $status);
+            $query->where('logbook_entries.status', $status);
         }
 
         $needsReturn = $request->boolean('flagged') || $request->boolean('needs_return');
         if ($needsReturn) {
-            $query->where('logbooks.flagged_for_return', 1)
-                ->where('logbooks.status', '!=', 'Returned');
+            $query->where('logbook_entries.flagged_for_return', 1)
+                ->where('logbook_entries.status', '!=', 'Returned');
         }
 
         return Inertia::render('logbooks/index', [
@@ -85,6 +94,8 @@ class LogbookController extends Controller
                 'status' => $status,
                 'flagged' => $needsReturn,
                 'period' => $period,
+                'sort' => $sort ?: null,
+                'dir' => $request->string('dir')->toString() ?: null,
             ],
             'period' => $period,
             'counts' => $counts,
@@ -92,6 +103,67 @@ class LogbookController extends Controller
             'canManageAll' => $user->isAdmin(),
             'canEncode' => $user->isAdmin() || $user->isEncoder(),
             'canReceive' => $user->isAdmin() || $user->isReceiver() || $user->isEncoder(),
+        ]);
+    }
+
+    public function verify(Request $request): Response
+    {
+        $user = $request->user();
+        abort_unless($user->isAdmin() || $user->isReceiver() || $user->isEncoder(), 403);
+
+        $query = Logbook::query()
+            ->where('status', 'Pending')
+            ->whereNull('received_by')
+            ->latest('submitted_at')
+            ->latest('id');
+
+        if ($search = $request->string('search')->toString()) {
+            $query->where(function ($q) use ($search) {
+                $q->where('student_id', 'like', "%{$search}%")
+                    ->orWhere('full_name', 'like', "%{$search}%")
+                    ->orWhere('subject_code', 'like', "%{$search}%")
+                    ->orWhere('reference_no', 'like', "%{$search}%");
+            });
+        }
+
+        return Inertia::render('logbooks/verify', [
+            'entries' => $query->paginate(15)->withQueryString(),
+            'filters' => ['search' => $search],
+            'canReceive' => true,
+        ]);
+    }
+
+    public function encodeQueue(Request $request): Response
+    {
+        $user = $request->user();
+        abort_unless($user->isAdmin() || $user->isEncoder(), 403);
+
+        $query = Logbook::query()
+            ->where('status', 'Accepted')
+            ->where('flagged_for_return', 0)
+            ->oldest('received_at')
+            ->oldest('id');
+
+        if (! $user->isAdmin()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('received_by', $user->username)
+                    ->orWhereNull('encoded_by');
+            });
+        }
+
+        if ($search = $request->string('search')->toString()) {
+            $query->where(function ($q) use ($search) {
+                $q->where('student_id', 'like', "%{$search}%")
+                    ->orWhere('full_name', 'like', "%{$search}%")
+                    ->orWhere('subject_code', 'like', "%{$search}%")
+                    ->orWhere('reference_no', 'like', "%{$search}%");
+            });
+        }
+
+        return Inertia::render('logbooks/encode', [
+            'entries' => $query->paginate(15)->withQueryString(),
+            'filters' => ['search' => $search],
+            'canEncode' => true,
         ]);
     }
 
@@ -118,25 +190,33 @@ class LogbookController extends Controller
         $validated['received_by'] = $user->isAdmin()
             ? (($validated['received_by'] ?? null) ?: $user->username)
             : $user->username;
+        $validated['received_by_id'] = $this->userIdByUsername($validated['received_by']);
         $validated['submitted_at'] = ($validated['submitted_at'] ?? null) ?: $now;
         $validated['received_at'] = ($validated['received_at'] ?? null) ?: $now;
         $validated['updated_by'] = $user->username;
         $validated['flagged_for_return'] = $request->boolean('flagged_for_return') ? 1 : 0;
         $validated['log_date'] = ($validated['log_date'] ?? null) ?: $now->toDateString();
         $validated['log_timestamp'] = ($validated['log_timestamp'] ?? null) ?: $now->format('h:i A');
-        $validated['status'] = ($validated['status'] ?? null) ?: 'Received';
+        $validated['status'] = ($validated['status'] ?? null) ?: 'Accepted';
+        if ($validated['status'] === 'Received') {
+            $validated['status'] = 'Accepted';
+        }
         if (trim($validated['file_name'] ?? '') === '') {
             $validated['file_name'] = trim($validated['subject_code']).' - '.trim($validated['doc_type']);
         }
+        $this->applyGradeSplit($validated);
         if ($validated['status'] === 'Returned') {
             $validated['returned_by'] = $user->username;
+            $validated['returned_by_id'] = $user->id;
             $validated['returned_at'] = $now;
         } else {
             $validated['returned_by'] = null;
+            $validated['returned_by_id'] = null;
             $validated['returned_at'] = null;
         }
 
-        Logbook::create($validated);
+        $entry = Logbook::create($validated);
+        $this->recordEvent($entry, null, $entry->status, $user, 'Entry logged by staff');
 
         return to_route('logbooks.index')->with('toast', [
             'type' => 'success',
@@ -166,19 +246,27 @@ class LogbookController extends Controller
         $validated['received_by'] = $user->isAdmin()
             ? (($validated['received_by'] ?? null) ?: $logbook->received_by)
             : ($logbook->received_by ?: $user->username);
+        $validated['received_by_id'] = $this->userIdByUsername($validated['received_by']) ?? $logbook->received_by_id;
         $validated['updated_by'] = $user->username;
         $validated['flagged_for_return'] = $request->boolean('flagged_for_return') ? 1 : 0;
         if (trim($validated['file_name'] ?? '') === '') {
             $validated['file_name'] = $logbook->file_name ?: (trim($validated['subject_code']).' - '.trim($validated['doc_type']));
         }
+        $this->applyGradeSplit($validated);
 
         $submittedStatus = $validated['status'] ?? $logbook->status;
+        if ($submittedStatus === 'Received') {
+            $submittedStatus = 'Accepted';
+        }
+
         if ($submittedStatus === 'Returned') {
             $validated['status'] = 'Returned';
             $validated['returned_by'] = $logbook->returned_by ?: $user->username;
+            $validated['returned_by_id'] = $logbook->returned_by_id ?: $user->id;
             $validated['returned_at'] = $logbook->returned_at ?: now();
         } else {
             $validated['returned_by'] = null;
+            $validated['returned_by_id'] = null;
             $validated['returned_at'] = null;
             if ($logbook->encoded_at || $submittedStatus === 'Encoded') {
                 $validated['status'] = 'Encoded';
@@ -187,7 +275,12 @@ class LogbookController extends Controller
             }
         }
 
+        $fromStatus = $logbook->status;
         $logbook->update($validated);
+
+        if ($fromStatus !== $logbook->status) {
+            $this->recordEvent($logbook, $fromStatus, $logbook->status, $user, 'Status updated by staff');
+        }
 
         return to_route('logbooks.index')->with('toast', [
             'type' => 'success',
@@ -209,65 +302,36 @@ class LogbookController extends Controller
     public function receive(Request $request, Logbook $logbook): RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user->isAdmin() || $user->isReceiver() || $user->isEncoder(), 403);
+        abort_unless($request->user()->can('accept', Logbook::class), 403);
 
-        if ($logbook->received_by) {
-            return back()->with('toast', [
-                'type' => 'warning',
-                'message' => 'This document has already been received.',
-            ]);
-        }
-
-        if ($logbook->flagged_for_return) {
+        try {
+            app(AcceptEntry::class)($logbook, $user);
+        } catch (ValidationException $e) {
             return back()->with('toast', [
                 'type' => 'error',
-                'message' => 'Returned documents cannot be received.',
+                'message' => $this->firstError($e),
             ]);
         }
-
-        $now = now();
-        $logbook->update([
-            'received_by' => $user->username,
-            'received_at' => $now,
-            'date_received' => $now->toDateString(),
-            'log_date' => $now->toDateString(),
-            'log_timestamp' => $now->format('h:i A'),
-            'submitted_at' => $logbook->submitted_at ?: $now,
-            'status' => 'Received',
-            'updated_by' => $user->username,
-        ]);
 
         return back()->with('toast', [
             'type' => 'success',
-            'message' => 'Document received and logged.',
+            'message' => 'Document verified and accepted.',
         ]);
     }
 
     public function encode(Request $request, Logbook $logbook): RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user->isAdmin() || $user->isEncoder(), 403);
+        abort_unless($user->can('encode', Logbook::class), 403);
 
-        if ($logbook->flagged_for_return) {
+        try {
+            app(EncodeEntry::class)($logbook, $user);
+        } catch (ValidationException $e) {
             return back()->with('toast', [
                 'type' => 'error',
-                'message' => 'Returned documents cannot be encoded.',
+                'message' => $this->firstError($e),
             ]);
         }
-
-        if (! $logbook->received_by) {
-            return back()->with('toast', [
-                'type' => 'warning',
-                'message' => 'Receive this document before encoding it.',
-            ]);
-        }
-
-        $logbook->update([
-            'status' => 'Encoded',
-            'encoded_by' => $user->username,
-            'encoded_at' => now(),
-            'updated_by' => $user->username,
-        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -280,13 +344,19 @@ class LogbookController extends Controller
         $this->authorizeAccess($request, $logbook);
         $user = $request->user();
 
-        $logbook->update([
-            'status' => 'Returned',
-            'flagged_for_return' => 1,
-            'returned_by' => $user->username,
-            'returned_at' => now(),
-            'updated_by' => $user->username,
+        $validated = $request->validate([
+            'return_reason' => ['required', 'string', 'max:255'],
+            'returned_to' => ['required', 'string', 'max:255'],
         ]);
+
+        try {
+            app(ReturnEntry::class)($logbook, $user, $validated['return_reason'], $validated['returned_to']);
+        } catch (ValidationException $e) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'message' => $this->firstError($e),
+            ]);
+        }
 
         return back()->with('toast', [
             'type' => 'success',
@@ -299,17 +369,14 @@ class LogbookController extends Controller
         $this->authorizeAccess($request, $logbook);
         $user = $request->user();
 
-        if ($logbook->status === 'Returned') {
+        try {
+            app(FlagEntryForReturn::class)($logbook, $user, $request->string('return_reason')->toString() ?: null);
+        } catch (ValidationException $e) {
             return back()->with('toast', [
-                'type' => 'warning',
-                'message' => 'This document has already been returned.',
+                'type' => 'error',
+                'message' => $this->firstError($e),
             ]);
         }
-
-        $logbook->update([
-            'flagged_for_return' => 1,
-            'updated_by' => $user->username,
-        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -327,9 +394,27 @@ class LogbookController extends Controller
             'updated_by' => $user->username,
         ]);
 
+        EntryEvent::create([
+            'entry_id' => $logbook->id,
+            'user_id' => $user->id,
+            'from_status' => $logbook->status,
+            'to_status' => $logbook->status,
+            'note' => 'Return flag removed',
+        ]);
+
         return back()->with('toast', [
             'type' => 'success',
             'message' => 'Return flag removed.',
+        ]);
+    }
+
+    public function show(Request $request, Logbook $logbook): Response
+    {
+        $this->authorizeAccess($request, $logbook);
+        $logbook->load(['events.user', 'receiver', 'encoder', 'returner']);
+
+        return Inertia::render('logbooks/show', [
+            'entry' => $logbook,
         ]);
     }
 
@@ -356,7 +441,10 @@ class LogbookController extends Controller
                     ->orWhere('full_name', 'like', "%{$search}%")
                     ->orWhere('sender_name', 'like', "%{$search}%")
                     ->orWhere('location', 'like', "%{$search}%")
-                    ->orWhere('doc_type', 'like', "%{$search}%");
+                    ->orWhere('doc_type', 'like', "%{$search}%")
+                    ->orWhere('reference_no', 'like', "%{$search}%")
+                    ->orWhere('returned_to', 'like', "%{$search}%")
+                    ->orWhere('return_reason', 'like', "%{$search}%");
             });
         }
 
@@ -411,7 +499,7 @@ class LogbookController extends Controller
             ->latest('encoded_at')
             ->limit(50)
             ->get([
-                'id', 'student_id', 'full_name', 'doc_type', 'subject_code', 'school_year',
+                'id', 'reference_no', 'batch_id', 'student_id', 'full_name', 'doc_type', 'subject_code', 'school_year',
                 'sender_name', 'location', 'submitted_at', 'received_by', 'received_at',
                 'encoded_by', 'encoded_at', 'status', 'file_name',
             ]);
@@ -432,12 +520,14 @@ class LogbookController extends Controller
     private function rules(?int $ignoreId = null): array
     {
         return [
-            'firebase_doc_id' => ['nullable', 'string', 'max:100', Rule::unique('logbooks', 'firebase_doc_id')->ignore($ignoreId)],
+            'reference_no' => ['nullable', 'string', 'max:50', Rule::unique('logbook_entries', 'reference_no')->ignore($ignoreId)],
+            'batch_id' => ['nullable', 'string', 'max:100'],
+            'firebase_doc_id' => ['nullable', 'string', 'max:100', Rule::unique('logbook_entries', 'firebase_doc_id')->ignore($ignoreId)],
             'student_id' => [
                 'required',
                 'string',
                 'max:100',
-                Rule::unique('logbooks', 'student_id')
+                Rule::unique('logbook_entries', 'student_id')
                     ->where(function ($query) {
                         $query->where('full_name', request()->input('full_name'))
                             ->where('subject_code', request()->input('subject_code'))
@@ -448,19 +538,25 @@ class LogbookController extends Controller
                     ->ignore($ignoreId),
             ],
             'full_name' => ['required', 'string', 'max:255'],
+            'program' => ['nullable', 'string', 'max:255'],
+            'department' => ['nullable', 'string', 'max:255'],
             'email_address' => ['nullable', 'email', 'max:255'],
             'grade_info' => ['required', 'string', 'max:50'],
+            'grade_from' => ['nullable', 'string', 'max:25'],
+            'grade_to' => ['nullable', 'string', 'max:25'],
             'subject_code' => ['required', 'string', 'max:100'],
+            'subject_title' => ['nullable', 'string', 'max:255'],
+            'instructor' => ['nullable', 'string', 'max:255'],
             'school_year' => ['required', 'string', 'max:50'],
             'date_received' => ['required', 'string', 'max:50'],
             'sender_name' => ['required', 'string', 'max:255'],
+            'submitted_by_contact' => ['nullable', 'string', 'max:255'],
             'location' => ['nullable', 'string', 'max:255'],
             'submitted_at' => ['nullable', 'date'],
             'log_date' => ['nullable', 'date'],
             'log_timestamp' => ['nullable', 'string', 'max:100'],
             'doc_type' => ['required', 'string', 'max:50'],
             'file_link' => ['nullable', 'string'],
-            // Submissions contain document details only (no file upload), so a file name is generated when not provided.
             'file_name' => ['nullable', 'string', 'max:255'],
             'uploaded_by' => ['nullable', 'string', 'max:255'],
             'received_by' => ['nullable', 'string', 'max:255'],
@@ -470,6 +566,8 @@ class LogbookController extends Controller
             'flagged_for_return' => ['nullable', 'boolean'],
             'returned_by' => ['nullable', 'string', 'max:255'],
             'returned_at' => ['nullable', 'date'],
+            'return_reason' => ['nullable', 'string', 'max:255'],
+            'returned_to' => ['nullable', 'string', 'max:255'],
             'remarks' => ['nullable', 'string'],
             'updated_by' => ['nullable', 'string', 'max:255'],
             'batch_upload_id' => ['nullable', 'string', 'max:50'],
@@ -477,15 +575,72 @@ class LogbookController extends Controller
         ];
     }
 
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function applyGradeSplit(array &$validated): void
+    {
+        if (($validated['doc_type'] ?? null) === 'Correction') {
+            if (trim($validated['grade_from'] ?? '') === '' && trim($validated['grade_to'] ?? '') === ''
+                && str_contains((string) ($validated['grade_info'] ?? ''), ' to ')) {
+                [$from, $to] = array_pad(explode(' to ', (string) $validated['grade_info'], 2), 2, '');
+                $validated['grade_from'] = trim($from);
+                $validated['grade_to'] = trim($to);
+            } elseif (trim($validated['grade_from'] ?? '') !== '' || trim($validated['grade_to'] ?? '') !== '') {
+                $validated['grade_info'] = trim($validated['grade_from'] ?? 'Blank').' to '.trim($validated['grade_to'] ?? '');
+            }
+        }
+    }
+
+    private function recordEvent(Logbook $entry, ?string $from, string $to, User $actor, string $note): void
+    {
+        EntryEvent::create([
+            'entry_id' => $entry->id,
+            'user_id' => $actor->id,
+            'from_status' => $from,
+            'to_status' => $to,
+            'note' => $note,
+        ]);
+    }
+
+    private function userIdByUsername(?string $username): ?int
+    {
+        if (! $username) {
+            return null;
+        }
+
+        return User::query()->where('username', $username)->value('id');
+    }
+
+    private function firstError(ValidationException $e): string
+    {
+        return $e->validator->errors()->first() ?: 'That action is not available for this entry.';
+    }
+
     private function authorizeAccess(Request $request, Logbook $logbook): void
     {
-        $user = $request->user();
-        if (! $user->isAdmin()
-            && $logbook->uploaded_by !== $user->username
-            && $logbook->received_by !== $user->username
-            && $logbook->encoded_by !== $user->username
-            && ! ($logbook->status === 'Pending' && ! $logbook->received_by)) {
-            abort(403);
+        abort_unless($request->user()->can('update', $logbook), 403);
+    }
+
+    /**
+     * @return Builder<Logbook>
+     */
+    private function scopedQuery(User $user): Builder
+    {
+        $query = Logbook::query();
+
+        if (! $user->isAdmin()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('uploaded_by', $user->username)
+                    ->orWhere('received_by', $user->username)
+                    ->orWhere('encoded_by', $user->username)
+                    ->orWhere('returned_by', $user->username)
+                    ->orWhere(function ($pending) {
+                        $pending->where('status', 'Pending')->whereNull('received_by');
+                    });
+            });
         }
+
+        return $query;
     }
 }
